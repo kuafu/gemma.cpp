@@ -145,8 +145,9 @@ HWY_NOINLINE void ResidualConnection(const MatPtrT<T2>& other,
 template <typename InOutT>
 void PostNorm(PostNormType post_norm, const MatPtr& weights,
               MatPtrT<InOutT>& inout, ThreadingContext& ctx) {
-  HWY_DASSERT(weights.Rows() == 1);
-  if (post_norm == PostNormType::Scale) {
+  // Skip when weights absent (Gemma 1 / legacy weights without post norm).
+  if (post_norm == PostNormType::Scale && weights.HasPtr()) {
+    HWY_DASSERT(weights.Rows() == 1);
     RMSNormInplaceBatched(weights, inout, ctx);
   }
 }

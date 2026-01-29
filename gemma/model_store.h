@@ -81,6 +81,9 @@ class ModelStore {
 
   bool ReadMatPtrs(BlobReader& reader);
   void CreateMatPtrs(BlobReader& reader);  // Aborts on error.
+  // When c_embedding blob size != config, infers vocab_size/model_dim and
+  // updates config_ and mat_ptrs_ so the file can be loaded.
+  void InferConfigFromCEmbedding(BlobReader& reader);
 
   ModelConfig config_;
   GemmaTokenizer tokenizer_;

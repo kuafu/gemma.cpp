@@ -391,12 +391,70 @@ ModelStore::ModelStore(BlobReader& reader, const Path& tokenizer_path,
     HWY_ASSERT(scales_.empty() || !scale_base_names_.empty());
   }
 
+  InferConfigFromCEmbedding(reader);
   HWY_ASSERT(key_idx_.size() == mat_ptrs_.size());
 }
 
 ModelStore::~ModelStore() {
   // Sanity check: ensure all scales were consumed.
   HWY_ASSERT(scales_consumed_ == scales_.size());
+}
+
+void ModelStore::InferConfigFromCEmbedding(BlobReader& reader) {
+  static constexpr char kCEmbeddingName[] = "c_embedding";
+  auto it = mat_idx_for_name_.find(kCEmbeddingName);
+  if (it == mat_idx_for_name_.end()) return;
+  const size_t mat_idx = it->second;
+  const BlobRange& range = reader.Range(key_idx_[mat_idx]);
+  const MatPtr* file_mat = &mat_ptrs_[mat_idx];
+  const size_t element_bytes = file_mat->ElementBytes();
+  const uint64_t expected_bytes =
+      (uint64_t)config_.vocab_size * config_.model_dim * element_bytes;
+  if (range.bytes == expected_bytes) return;
+
+  // Infer vocab_size and model_dim from blob size (file metadata mismatch).
+  const uint64_t num_elements = range.bytes / element_bytes;
+  static constexpr uint32_t kCandidateModelDims[] = {2048, 2560, 3072, 4096};
+  uint64_t vocab_size = 0;
+  uint32_t model_dim = 0;
+  for (const uint32_t dim : kCandidateModelDims) {
+    if (num_elements % dim == 0) {
+      model_dim = dim;
+      vocab_size = num_elements / dim;
+      break;
+    }
+  }
+  if (model_dim == 0) {
+    HWY_ABORT(
+        "c_embedding blob has %zu bytes (%zu elements); cannot infer "
+        "vocab_size and model_dim. Use a config matching the weight file.",
+        static_cast<size_t>(range.bytes), static_cast<size_t>(num_elements));
+  }
+
+  config_.vocab_size = static_cast<size_t>(vocab_size);
+  config_.model_dim = model_dim;
+  for (LayerConfig& layer : config_.layer_configs) {
+    layer.model_dim = model_dim;
+  }
+  mat_ptrs_[mat_idx] =
+      MatPtr(kCEmbeddingName, file_mat->GetType(),
+             Extents2D(static_cast<size_t>(vocab_size), model_dim));
+  mat_ptrs_[mat_idx].SetScale(file_mat->Scale());
+
+  // Sync all mat_ptrs_ to shapes from updated config (toc had wrong metadata).
+  const TensorInfoRegistry registry(config_);
+  for (size_t i = 0; i < mat_ptrs_.size(); ++i) {
+    const TensorInfo* info = registry.Find(mat_ptrs_[i].Name());
+    if (info != nullptr) {
+      const Extents2D extents = ExtentsFromInfo(info);
+      if (extents.rows != 0 || extents.cols != 0) {
+        MatPtr old = mat_ptrs_[i];
+        mat_ptrs_[i] =
+            MatPtr(old.Name(), old.GetType(), extents);
+        mat_ptrs_[i].SetScale(old.Scale());
+      }
+    }
+  }
 }
 
 const MatPtr* ModelStore::FindMat(const char* name) const {

@@ -228,14 +228,14 @@ struct LayerWeightsPtrs {
       func(TENSOR_ARGS(pre_ffw_norm_scale, kMustRead));
     }
 
-    if (layer_config.post_norm == PostNormType::Scale) {
-      func(TENSOR_ARGS(post_attention_norm_scale, kMustRead));
-      func(TENSOR_ARGS(post_ffw_norm_scale, kMustRead));
-    }
-    if (layer_config.use_qk_norm) {
-      func(TENSOR_ARGS(key_norm_scale, kMustRead));
-      func(TENSOR_ARGS(query_norm_scale, kMustRead));
-    }
+    // Optional for backward compatibility with Gemma 1 / weights without post
+    // norm. When absent, inference skips PostNorm (see gemma-inl.h).
+    func(TENSOR_ARGS(post_attention_norm_scale, kMaybeRead));
+    func(TENSOR_ARGS(post_ffw_norm_scale, kMaybeRead));
+    // Optional for backward compatibility with weights without QK norm.
+    // Inference already checks HasPtr() in attention.cc / flash_attention.cc.
+    func(TENSOR_ARGS(key_norm_scale, kMaybeRead));
+    func(TENSOR_ARGS(query_norm_scale, kMaybeRead));
 
     if (layer_config.ff_biases) {
       func(TENSOR_ARGS(ffw_gating_biases, kMustRead));

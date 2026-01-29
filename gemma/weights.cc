@@ -48,7 +48,9 @@ void LayerWeightsPtrs::InitAttWeights(std::vector<MatOwner>& mat_owners,
   // We only use this tensor for Gemma layers.
   if (layer_config.type != LayerAttentionType::kGemma) return;
 
-  // Files must have one or the other.
+  // If neither present (e.g. optional and skipped due to size mismatch), skip.
+  if (!attn_vec_einsum_w.HasPtr() && !att_weights.HasPtr()) return;
+  // Files must have one or the other, not both.
   HWY_ASSERT(attn_vec_einsum_w.HasPtr() ^ att_weights.HasPtr());
   // Done if we already read the transposed tensor.
   if (att_weights.HasPtr() && !attn_vec_einsum_w.HasPtr()) return;
@@ -90,6 +92,8 @@ void LayerWeightsPtrs::SplitW1() {
   // Used for Gemma layers; FFWVit uses different tensors.
   if (layer_config.type == LayerAttentionType::kVit) return;
 
+  // If neither gating_einsum_w nor w1/w2 present (optional and skipped), skip.
+  if (!gating_einsum_w.HasPtr() && !gating_einsum_w1.HasPtr()) return;
   // Files have both or neither of w1 and w2.
   HWY_ASSERT(gating_einsum_w1.HasPtr() == gating_einsum_w2.HasPtr());
   // w is mutually exclusive with w1 and w2 in the file.
@@ -121,6 +125,8 @@ void LayerWeightsPtrs::SplitAttW1() {
   // We only use this tensor for Gemma layers.
   if (layer_config.type != LayerAttentionType::kGemma) return;
 
+  // If neither present (optional and skipped), skip.
+  if (!qkv_einsum_w.HasPtr() && !qkv_einsum_w1.HasPtr()) return;
   // w is mutually exclusive with w1 in the file.
   HWY_ASSERT(qkv_einsum_w.HasPtr() ^ qkv_einsum_w1.HasPtr());
   // Done if we already read split tensors. Note that w2 does not exist for
@@ -746,8 +752,23 @@ WeightsPtrs::Mode WeightsPtrs::ReadFromBlobs(const ModelStore& model,
                                    : MatPadding::kOdd;
     size_t key_idx;
     if (model.FindAndUpdateMatPtr(t.mat, key_idx)) {
+      const BlobRange& range = reader.Range(key_idx);
+      const uint64_t expected_bytes = t.mat.IsPacked()
+                                          ? t.mat.PackedBytes()
+                                          : (uint64_t)t.mat.Rows() *
+                                                t.mat.Cols() *
+                                                t.mat.ElementBytes();
+      if (range.bytes != expected_bytes) {
+        if (t.flags & TensorArgs::kMaybeRead) return;  // optional: skip blob
+        HWY_ABORT(
+            "Tensor %s size mismatch: file %zu bytes, expected %zu. "
+            "The weight file may be for a different model size; use a config "
+            "matching the file (check vocab_size and model_dim).",
+            t.mat.Name(), static_cast<size_t>(range.bytes),
+            static_cast<size_t>(expected_bytes));
+      }
       tensors.push_back(
-          {.mat = &t.mat, .range = reader.Range(key_idx), .padding = padding});
+          {.mat = &t.mat, .range = range, .padding = padding});
       return;
     }
     if (t.flags & TensorArgs::kMaybeRead) return;  // optional and not found.
