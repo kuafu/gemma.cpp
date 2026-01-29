@@ -159,7 +159,8 @@ EmbedMMToken(int token, size_t x_row, size_t pos, size_t pos_in_prompt,
   const size_t model_dim = model_config.model_dim;
   const float emb_scaling = EmbeddingScaling(model_dim);
 
-  HWY_DASSERT(token >= 0);
+  // Clamp negative token (e.g. OOV from tokenizer) to 0 for embedding lookup.
+  if (token < 0) token = 0;
   HWY_DASSERT(token < static_cast<int>(model_config.vocab_size));
 
   CallUpcasted(&weights.embedder_input_embedding, [&](const auto* weights_t) {

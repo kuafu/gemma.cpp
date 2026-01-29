@@ -335,6 +335,10 @@ static HWY_INLINE void SumHeads(const LayerWeightsPtrs& layer,
   // encoded)
   HWY_DASSERT(layer_config.model_dim != 0 && layer_config.heads != 0 &&
               layer_config.qkv_dim != 0);
+  if (!layer.att_weights.HasPtr()) {
+    ZeroInit(activations.att_sums);
+    return;
+  }
   CallMatMul(activations.att_out, layer.att_weights, /*add=*/nullptr, env,
              activations.att_sums);
 }

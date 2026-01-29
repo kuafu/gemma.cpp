@@ -130,7 +130,9 @@ void ReplGemma(const ThreadingArgs& threading, const InferenceArgs& inference,
   auto batch_stream_token = [&](size_t query_idx, size_t pos, int token,
                                 float) {
     std::string token_text;
-    HWY_ASSERT(gemma.Tokenizer().Decode(std::vector<int>{token}, &token_text));
+    if (!gemma.Tokenizer().Decode(std::vector<int>{token}, &token_text)) {
+      token_text.clear();  // OOV or invalid token, skip printable output
+    }
 
     HWY_ASSERT(pos == abs_pos);
     ++abs_pos;

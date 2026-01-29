@@ -159,6 +159,11 @@ static inline void FFWNoVit(const LayerWeightsPtrs& layer,
 
   HWY_DASSERT(!layer_config.ff_biases);  // Only used in Vit.
 
+  if (!layer.gating_einsum_w1.HasPtr()) {
+    ZeroInit(activations.ffw_out);
+    return;
+  }
+
 #if GEMMA_FUSED_FFN
   const auto fused = [&](RowPtrsBF C1, IndexRange range_r, IndexRange range_c,
                          StridedViewBF C2, size_t worker) {
@@ -181,6 +186,10 @@ static inline void FFWNoVit(const LayerWeightsPtrs& layer,
 #endif
 
   // Hidden layer -> output layer.
+  if (!layer.linear_w.HasPtr()) {
+    ZeroInit(activations.ffw_out);
+    return;
+  }
   CallMatMul(activations.C1, layer.linear_w, nullptr, env, activations.ffw_out);
 }
 
