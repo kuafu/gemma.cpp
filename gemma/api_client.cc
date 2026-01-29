@@ -41,10 +41,16 @@ public:
   APIClient(const std::string& host, int port, const std::string& api_key = "", const std::string& model = "gemma3-4b") 
     : host_(host), port_(port), api_key_(api_key), model_(model), use_https_(port == 443), interactive_mode_(false) {
     if (use_https_) {
+#ifdef CPPHTTPLIB_OPENSSL_SUPPORT
       ssl_client_ = std::make_unique<httplib::SSLClient>(host, port);
       ssl_client_->set_read_timeout(60, 0);
       ssl_client_->set_write_timeout(60, 0);
       ssl_client_->enable_server_certificate_verification(false);
+#else
+      std::cerr << "[ERROR] Error: HTTPS requested but OpenSSL support is not enabled in the build." << std::endl;
+      std::cerr << "Please install OpenSSL and rebuild, or use HTTP." << std::endl;
+      exit(1);
+#endif
     } else {
       client_ = std::make_unique<httplib::Client>(host, port);
       client_->set_read_timeout(60, 0);
@@ -67,7 +73,7 @@ public:
     
     // Only show verbose output in non-interactive mode
     if (!interactive_mode_) {
-      std::cout << "\n" << BOLD << BLUE << "📤 POST " << endpoint << RESET << std::endl;
+      std::cout << "\n" << BOLD << BLUE << "[SEND] POST " << endpoint << RESET << std::endl;
       std::cout << "Request: " << request.dump(2) << std::endl;
     }
     
@@ -83,30 +89,37 @@ public:
     json response = ProcessRequest(request, stream);
     
     if (response.contains("error")) {
-      std::cerr << RED << "❌ Error: " << response["error"]["message"] << RESET << std::endl;
+      std::cerr << RED << "[ERROR] Error: " << response["error"]["message"] << RESET << std::endl;
     }
   }
 
   void TestListModels() {
-    std::cout << "\n" << BOLD << BLUE << "📤 GET /v1beta/models" << RESET << std::endl;
+    std::cout << "\n" << BOLD << BLUE << "[SEND] GET /v1beta/models" << RESET << std::endl;
     
     httplib::Headers headers;
     if (!api_key_.empty()) {
       headers.emplace("X-goog-api-key", api_key_);
     }
-    auto res = use_https_ ? ssl_client_->Get("/v1beta/models", headers) : client_->Get("/v1beta/models", headers);
+    httplib::Result res;
+    if (use_https_) {
+#ifdef CPPHTTPLIB_OPENSSL_SUPPORT
+      res = ssl_client_->Get("/v1beta/models", headers);
+#endif
+    } else {
+      res = client_->Get("/v1beta/models", headers);
+    }
     
     if (res && res->status == 200) {
       json response = json::parse(res->body);
-      std::cout << GREEN << "✅ Available models:" << RESET << std::endl;
+      std::cout << GREEN << "[SUCCESS] Available models:" << RESET << std::endl;
       std::cout << response.dump(2) << std::endl;
     } else {
-      std::cerr << RED << "❌ Request failed" << RESET << std::endl;
+      std::cerr << RED << "[ERROR] Request failed" << RESET << std::endl;
     }
   }
 
   void InteractiveChat() {
-    std::cout << "\n" << BOLD << CYAN << "💬 Interactive Chat Mode (with session)" << RESET << std::endl;
+    std::cout << "\n" << BOLD << CYAN << "[CHAT] Interactive Chat Mode (with session)" << RESET << std::endl;
     std::cout << "Type ':gemma %q' to end.\n" << std::endl;
     
     interactive_mode_ = true;
@@ -118,7 +131,7 @@ public:
       std::getline(std::cin, input);
       
       if (input == ":gemma %q") {
-        std::cout << BOLD << YELLOW << "👋 Goodbye!" << RESET << std::endl;
+        std::cout << BOLD << YELLOW << "[BYE] Goodbye!" << RESET << std::endl;
         break;
       }
       
@@ -157,7 +170,7 @@ public:
           }
         }
       } else if (response.contains("error")) {
-        std::cerr << RED << "❌ Error: " << response["error"]["message"] << RESET << std::endl;
+        std::cerr << RED << "[ERROR] Error: " << response["error"]["message"] << RESET << std::endl;
       }
       
       std::cout << std::endl;
@@ -195,13 +208,19 @@ private:
       headers.emplace("X-goog-api-key", api_key_);
     }
     
-    auto res = use_https_ ? ssl_client_->Post(endpoint, headers, request.dump(), "application/json") 
-                          : client_->Post(endpoint, headers, request.dump(), "application/json");
+    httplib::Result res;
+    if (use_https_) {
+#ifdef CPPHTTPLIB_OPENSSL_SUPPORT
+      res = ssl_client_->Post(endpoint, headers, request.dump(), "application/json");
+#endif
+    } else {
+      res = client_->Post(endpoint, headers, request.dump(), "application/json");
+    }
     
     if (res && res->status == 200) {
       json response = json::parse(res->body);
       if (!interactive_mode_) {
-        std::cout << "\n" << BOLD << GREEN << "📥 Response:" << RESET << std::endl;
+        std::cout << "\n" << BOLD << GREEN << "[RECV] Response:" << RESET << std::endl;
         std::cout << response.dump(2) << std::endl;
       }
       return response;
@@ -215,7 +234,7 @@ private:
       if (res && !res->body.empty()) {
         error_response["error"]["details"] = res->body;
       }
-      std::cerr << RED << "❌ Request failed. Status: " << (res ? res->status : -1) << RESET << std::endl;
+      std::cerr << RED << "[ERROR] Request failed. Status: " << (res ? res->status : -1) << RESET << std::endl;
       return error_response;
     }
   }
@@ -244,7 +263,7 @@ private:
             
             if (event_data == "[DONE]") {
               if (!interactive_mode_) {
-                std::cout << "\n\n" << GREEN << "✅ Generation complete!" << RESET << std::endl;
+                std::cout << "\n\n" << GREEN << "[SUCCESS] Generation complete!" << RESET << std::endl;
               }
             } else {
               try {
@@ -272,7 +291,13 @@ private:
     
     httplib::Response res;
     httplib::Error error;
-    bool success = use_https_ ? ssl_client_->send(req, res, error) : client_->send(req, res, error);
+    bool success = use_https_ ? 
+#ifdef CPPHTTPLIB_OPENSSL_SUPPORT
+      ssl_client_->send(req, res, error)
+#else
+      false
+#endif
+      : client_->send(req, res, error);
     
     if (res.status == 200 && !accumulated_response.empty()) {
       return json{
@@ -292,14 +317,16 @@ private:
       if (!res.body.empty()) {
         error_response["error"]["details"] = res.body;
       }
-      std::cerr << RED << "❌ Streaming request failed. Status: " << res.status << RESET << std::endl;
+      std::cerr << RED << "[ERROR] Streaming request failed. Status: " << res.status << RESET << std::endl;
       return error_response;
     }
   }
 
 private:
   std::unique_ptr<httplib::Client> client_;
+#ifdef CPPHTTPLIB_OPENSSL_SUPPORT
   std::unique_ptr<httplib::SSLClient> ssl_client_;
+#endif
   std::string host_;
   int port_;
   std::string api_key_;
@@ -335,7 +362,7 @@ int main(int argc, char* argv[]) {
     client_args.port = 443;
   }
   
-  std::cout << BOLD << YELLOW << "🚀 Testing API Server at " 
+  std::cout << BOLD << YELLOW << "[START] Testing API Server at " 
             << client_args.host << ":" << client_args.port << RESET << std::endl;
   
   try {
@@ -349,7 +376,7 @@ int main(int argc, char* argv[]) {
     }
     
   } catch (const std::exception& e) {
-    std::cerr << RED << "❌ Error: " << e.what() << RESET << std::endl;
+    std::cerr << RED << "[ERROR] Error: " << e.what() << RESET << std::endl;
     std::cerr << "Make sure the API server is running:" << std::endl;
     std::cerr << "  ./build/gemma_api_server --tokenizer <path> --weights <path>" << std::endl;
     return 1;
